@@ -12,11 +12,11 @@ Install Python 3.10+ (3.11 or 3.12 recommended). Open a terminal in this folder.
 
 **To download main-herbarium-twin3 repository on local computer. Do not repeat download for future sessions, start at next step below.**:
 ```
-git clone https://github.com/jainsley22/herbarium-twin3
+git clone https://github.com/jainsley22/main-herbarium-twin3
 ```
 **To open main-herbarium-twin3 in your terminal. This is the first step to every session, once downloaded.**
 ```
-cd herbarium-twin3
+cd main-herbarium-twin3
 ```
 **From here, it is system dependent. Run this code every session to make sure that you are in the right environment, folder, and to launch streamlit:**
 
