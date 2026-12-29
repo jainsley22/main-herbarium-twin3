@@ -1,222 +1,263 @@
-"""Herbarium Twin database: one column per Streamlit/prompt assessment field."""
+
 import sqlite3
 import json
 from pathlib import Path
-from datetime import datetime
 
-DB_NAME = str(Path(__file__).resolve().parent / "herbarium_database.db")
-
-ASSESSMENT_FIELDS = {
-    "backlog_unit": ["unit_type", "count_type", "estimated_count", "exact_count"],
-    "packaging_condition": ["packaging", "condition", "repacketing_needed"],
-    "labels_documentation": ["label_present", "sample_barcode_present", "data_located_on", "collector", "collector_number", "collection_date", "other_documentation"],
-    "geographic_information": ["geographic_data", "coverage", "countries", "regions"],
-    "identification_curation": ["identification", "determination_details", "identifiers", "type_material_present"],
-}
-ASSESSMENT_COLUMNS = [f"{section}__{field}" for section, fields in ASSESSMENT_FIELDS.items() for field in fields]
+# Database file location
+DB_NAME = Path(__file__).parent / "herbarium_database_trays.db"
 
 
+# Fields stored in the inventory table
 INVENTORY_COLUMNS = [
-    "box_title", "inventory_date", "current_location", "inventoried_by",
-    "barcode_identifier", "image_paths", "human_notes",
+    "tray_title",
+    "inventory_date",
+    "current_location",
+    "row",
+    "column",
+    "tray",
+    "inventoried_by",
+    "image_paths",
+    "human_notes",
+    "short_ai_summary",
+    "ai_confidence_notes",
 ]
-SUMMARY_COLUMNS = ["short_ai_summary", "ai_confidence_notes"]
-ALL_COLUMNS = INVENTORY_COLUMNS + ASSESSMENT_COLUMNS + SUMMARY_COLUMNS
 
-def export_filename_stem(box_title, barcode_identifier):
-    """Cross-platform-safe title + barcode filename, without path separators."""
-    import re
-    def clean(value):
-        value = re.sub(r'[^\w -]', '_', str(value or '').strip(), flags=re.UNICODE)
-        return re.sub(r'\s+', '_', value).strip(' ._')[:80]
-    title = clean(box_title) or 'Untitled'
-    barcode = clean(barcode_identifier) or 'NoBarcode'
-    return f"{title}_{barcode}"
+
+# Assessment fields returned by AI analysis
+ASSESSMENT_FIELDS = {
+    "general_tray": [
+        "unit_type",
+        "count_type",
+        "estimated_count",
+        "exact_count",
+    ],
+    "packaging_condition": [
+        "packaging",
+        "actions_needed",
+    ],
+    "labels_documentation": [
+        "label_present",
+        "sample_barcode_present",
+        "data_located_on",
+        "collector",
+        "collector_number",
+        "collection_date",
+        "other_documentation",
+    ],
+    "geographic_information": [
+        "geographic_data",
+        "coverage",
+        "regions",
+        "countries",
+        "subregions",
+        "localities",
+    ],
+    "identification_curation": [
+        "identification",
+        "genera_list",
+        "determination_details",
+        "identifiers",
+        "type_material_present",
+    ],
+}
+
+
+# Flatten assessment fields into database column names
+ASSESSMENT_COLUMNS = []
+
+for section, fields in ASSESSMENT_FIELDS.items():
+    for field in fields:
+        ASSESSMENT_COLUMNS.append(f"{section}__{field}")
+
+
+SUMMARY_COLUMNS = INVENTORY_COLUMNS + ASSESSMENT_COLUMNS
 
 
 def get_connection():
-    """
-    Create a database connection.
-    """
-    return sqlite3.connect(DB_NAME)
+    """Create and return a database connection."""
+    conn = sqlite3.connect(DB_NAME)
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
 def db_init():
-    """Initialize a clean schema; fail rather than silently retain stale columns."""
-    with get_connection() as conn:
-        cols = ',\n            '.join(
-            f'"{name}" TEXT' + (' PRIMARY KEY' if name == 'box_title' else '')
-            for name in ALL_COLUMNS
-        )
-        conn.execute(f"CREATE TABLE IF NOT EXISTS boxes ({cols})")
-        existing = [r[1] for r in conn.execute("PRAGMA table_info(boxes)")]
-        if existing != ALL_COLUMNS:
-            raise RuntimeError(
-                "Database schema does not match the current assessment. "
-                "Back up and replace herbarium_database.db with the supplied clean database. "
-                f"Expected {len(ALL_COLUMNS)} columns; found {len(existing)}."
-            )
+    """Create the database and add missing columns to existing tables."""
 
+    columns_sql = [
+        "tray_title TEXT PRIMARY KEY",
+        "inventory_date TEXT",
+        "current_location TEXT",
+        '"row" TEXT',
+        '"column" TEXT',
+        '"tray" TEXT',
+        "inventoried_by TEXT",
+        "image_paths TEXT",
+        "human_notes TEXT",
+        "short_ai_summary TEXT",
+        "ai_confidence_notes TEXT",
+    ]
 
-def get_next_box_title():
-    """
-    Generates the next box title.
-    Example:
-    HB001
-    HB002
-    """
+    for column in ASSESSMENT_COLUMNS:
+        columns_sql.append(f'"{column}" TEXT')
 
     conn = get_connection()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        SELECT box_title 
-        FROM boxes
-        ORDER BY box_title DESC
-        LIMIT 1
-    """)
-
-    result = cursor.fetchone()
-
-    conn.close()
-
-    if result is None:
-        return "HB001"
-
-    last_id = result[0]
 
     try:
-        number = int(last_id.replace("HB", ""))
-        return f"HB{number + 1:03d}"
-
-    except:
-        return "HB001"
-
-
-
-def box_title_exists(box_title):
-    """
-    Check whether a box already exists.
-    """
-
-    conn = get_connection()
-    cursor = conn.cursor()
-
-    cursor.execute(
-        """
-        SELECT 1 
-        FROM boxes 
-        WHERE box_title = ?
-        """,
-        (box_title,)
-    )
-
-    exists = cursor.fetchone() is not None
-
-    conn.close()
-
-    return exists
-
-
-
-def save_box(data):
-    """Store each edited prompt response once in its matching column."""
-    assessment = data.get("assessment", {})
-    values = {column: data.get(column, "") for column in INVENTORY_COLUMNS + SUMMARY_COLUMNS}
-    selected_date = values.get("inventory_date")
-    values["inventory_date"] = (
-        selected_date.isoformat() if hasattr(selected_date, "isoformat")
-        else str(selected_date) if selected_date else datetime.now().date().isoformat()
-    )
-    for section, fields in ASSESSMENT_FIELDS.items():
-        section_values = assessment.get(section, {})
-        for field in fields:
-            value = section_values.get(field, "")
-            values[f"{section}__{field}"] = (
-                json.dumps(value, ensure_ascii=False) if isinstance(value, list)
-                else str(value) if value is not None else ""
-            )
-    quoted = ", ".join(f'"{column}"' for column in ALL_COLUMNS)
-    placeholders = ", ".join("?" for _ in ALL_COLUMNS)
-    with get_connection() as conn:
         conn.execute(
-            f"INSERT INTO boxes ({quoted}) VALUES ({placeholders})",
-            [values[column] for column in ALL_COLUMNS],
+            f"""
+            CREATE TABLE IF NOT EXISTS trays (
+                {", ".join(columns_sql)}
+            )
+            """
         )
 
+        # Check which columns already exist in the database.
+        existing_columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(trays)").fetchall()
+        }
 
-def get_box_dict(box_title):
-    """Return a named record including the new assessment columns."""
-    with get_connection() as conn:
-        cursor = conn.execute("SELECT * FROM boxes WHERE box_title = ?", (box_title,))
-        row = cursor.fetchone()
-        return dict(zip([c[0] for c in cursor.description], row)) if row else None
+        # Add any missing inventory and assessment columns.
+        required_columns = {}
 
+        for column in INVENTORY_COLUMNS:
+            if column != "tray_title":
+                required_columns[column] = "TEXT"
 
-def get_all_boxes():
-    """
-    Retrieve all inventory records.
-    """
+        for column in ASSESSMENT_COLUMNS:
+            required_columns[column] = "TEXT"
 
-    conn = get_connection()
-    cursor = conn.cursor()
+        for column, column_type in required_columns.items():
+            if column not in existing_columns:
+                conn.execute(
+                    f'ALTER TABLE trays ADD COLUMN "{column}" {column_type}'
+                )
 
-    cursor.execute("""
-        SELECT *
-        FROM boxes
-        ORDER BY inventory_date DESC, box_title DESC
-    """)
+        conn.commit()
 
-    rows = cursor.fetchall()
-
-    conn.close()
-
-    return rows
-
-
-
-def get_box(box_title):
-    """
-    Retrieve one box.
-    """
-
-    conn = get_connection()
-    cursor = conn.cursor()
-
-    cursor.execute("""
-        SELECT *
-        FROM boxes
-        WHERE box_title = ?
-    """, (box_title,))
-
-    row = cursor.fetchone()
-
-    conn.close()
-
-    return row
-
-def export_box_json(box_title):
-    """Export a complete saved herbarium box record to JSON."""
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM boxes WHERE box_title = ?", (box_title,))
-        row = cursor.fetchone()
-        columns = [description[0] for description in cursor.description]
     finally:
         conn.close()
 
-    if row is None:
+
+def save_tray(data):
+    """Save a tray record to the database."""
+
+    values = []
+
+    for column in INVENTORY_COLUMNS:
+        value = data.get(column)
+
+        if isinstance(value, (list, dict)):
+            value = json.dumps(value)
+
+        values.append(value)
+
+    for column in ASSESSMENT_COLUMNS:
+        value = data.get(column)
+
+        if isinstance(value, (list, dict)):
+            value = json.dumps(value)
+
+        values.append(value)
+
+    columns = INVENTORY_COLUMNS + ASSESSMENT_COLUMNS
+    placeholders = ", ".join(["?"] * len(columns))
+    column_names = ", ".join(f'"{column}"' for column in columns)
+
+    conn = get_connection()
+
+    try:
+        conn.execute(
+            f"""
+            INSERT OR REPLACE INTO trays ({column_names})
+            VALUES ({placeholders})
+            """,
+            values,
+        )
+        conn.commit()
+
+    finally:
+        conn.close()
+
+
+def get_tray(tray_title):
+    """Retrieve one tray record by its title."""
+
+    conn = get_connection()
+
+    try:
+        row = conn.execute(
+            "SELECT * FROM trays WHERE tray_title = ?",
+            (tray_title,),
+        ).fetchone()
+
+        return dict(row) if row else None
+
+    finally:
+        conn.close()
+
+
+def get_tray_dict(tray_title):
+    """Alias for retrieving a tray as a dictionary."""
+    return get_tray(tray_title)
+
+
+def get_all_trays():
+    """Retrieve all tray records."""
+
+    conn = get_connection()
+
+    try:
+        rows = conn.execute(
+            "SELECT * FROM trays ORDER BY inventory_date DESC"
+        ).fetchall()
+
+        return [dict(row) for row in rows]
+
+    finally:
+        conn.close()
+
+
+def tray_title_exists(tray_title):
+    """Check whether a tray title already exists."""
+    return get_tray(tray_title) is not None
+
+
+def export_tray_json(tray_title):
+    """Export one tray record as a JSON string."""
+
+    tray_record = get_tray(tray_title)
+
+    if tray_record is None:
         return None
 
-    box_data = dict(zip(columns, row))
-    box_data["exported_at"] = datetime.now().isoformat(timespec="seconds")
+    return json.dumps(tray_record, indent=4, ensure_ascii=False)
 
-    export_folder = Path(__file__).resolve().parent / "json_exports"
-    export_folder.mkdir(parents=True, exist_ok=True)
-    # Prevent path traversal if an arbitrary box title was entered.
-    export_stem = export_filename_stem(box_data["box_title"], box_data.get("barcode_identifier"))
-    export_path = export_folder / f"{export_stem}.json"
-    with open(export_path, "w", encoding="utf-8") as file:
-        json.dump(box_data, file, indent=4, ensure_ascii=False)
-    return export_path
+
+def delete_tray(tray_title):
+    """Delete a tray record from the database."""
+
+    conn = get_connection()
+
+    try:
+        conn.execute(
+            "DELETE FROM trays WHERE tray_title = ?",
+            (tray_title,),
+        )
+        conn.commit()
+
+    finally:
+        conn.close()
+
+
+def get_database_columns():
+    """Return the column names in the trays table."""
+
+    conn = get_connection()
+
+    try:
+        rows = conn.execute("PRAGMA table_info(trays)").fetchall()
+        return [row["name"] for row in rows]
+
+    finally:
+        conn.close()
