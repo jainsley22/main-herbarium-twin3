@@ -179,7 +179,7 @@ def records_to_csv(record_ids):
 # -----------------------------
 
 st.set_page_config(
-    page_title="Herbarium Twin: Main Herbarium Version 1.0",
+    page_title="Herbarium Twin: Main Herbarium Version 3.0",
     layout="wide",
 )
 
