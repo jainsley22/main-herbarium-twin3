@@ -1,18 +1,20 @@
-# Herbarium Twin 3 — Windows / macOS / Linux
+# Main Herbarium Twin 3 — Windows / macOS / Linux
+
+# Adapted for the main collection, not the backlog
 
 This package preserves the uploaded Python application, AI assessment prompt, CSV/JSON exports, SQLite database, and QR label workflow.
 
-This version of Herbarium Twin is version 3, which integrates the functionality of the first two versions with further prompt development, QR code & summary updates, database updates, and refinements to Streamlit interface. 
+This version of Main Herbarium Twin is version 3, which integrates the functionality of the first two versions with further prompt development, QR code & summary updates, database updates, and refinements to Streamlit interface. 
 
 ## Setup
 
 Install Python 3.10+ (3.11 or 3.12 recommended). Open a terminal in this folder.
 
-**To download herbarium-twin3 repository on local computer. Do not repeat download for future sessions, start at next step below.**:
+**To download main-herbarium-twin3 repository on local computer. Do not repeat download for future sessions, start at next step below.**:
 ```
 git clone https://github.com/jainsley22/herbarium-twin3
 ```
-**To open herbarium-twin3 in your terminal. This is the first step to every session, once downloaded.**
+**To open main-herbarium-twin3 in your terminal. This is the first step to every session, once downloaded.**
 ```
 cd herbarium-twin3
 ```
